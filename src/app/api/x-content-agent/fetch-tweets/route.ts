@@ -52,24 +52,60 @@ async function getGuestToken(): Promise<string> {
   return data.guest_token;
 }
 
+/**
+ * Returns authentication headers + a flag indicating which mode we're in.
+ *
+ * Cookie mode (preferred): richer data, real-time timeline.
+ *   Set X_AUTH_TOKEN and X_CT0 as Vercel environment variables.
+ *
+ * Guest mode (fallback): public data only, may return "highlighted" tweets
+ *   instead of latest. Works without any credentials.
+ */
+function getAuthMode(): {
+  mode: "cookie" | "guest";
+  extraHeaders: Record<string, string>;
+} {
+  const authToken = process.env.X_AUTH_TOKEN;
+  const ct0 = process.env.X_CT0;
+
+  if (authToken && ct0) {
+    return {
+      mode: "cookie",
+      extraHeaders: {
+        Cookie: `auth_token=${authToken}; ct0=${ct0}`,
+        "X-Csrf-Token": ct0,
+        "X-Twitter-Auth-Type": "OAuth2Session",
+      },
+    };
+  }
+  return { mode: "guest", extraHeaders: {} };
+}
+
 async function graphqlCall<T>(
   queryId: string,
   operationName: string,
   variables: Record<string, unknown>,
 ): Promise<GraphQLResponse<T>> {
-  const guestToken = await getGuestToken();
+  const auth = getAuthMode();
   const url =
     `https://api.twitter.com/graphql/${queryId}/${operationName}` +
     `?variables=${encodeURIComponent(JSON.stringify(variables))}`;
 
+  const headers: Record<string, string> = {
+    "User-Agent": USER_AGENT,
+    Authorization: `Bearer ${BEARER_TOKEN}`,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    ...auth.extraHeaders,
+  };
+
+  // Guest mode needs a per-request guest_token; cookie mode skips this.
+  if (auth.mode === "guest") {
+    headers["X-Guest-Token"] = await getGuestToken();
+  }
+
   const res = await fetch(url, {
-    headers: {
-      "User-Agent": USER_AGENT,
-      Authorization: `Bearer ${BEARER_TOKEN}`,
-      "X-Guest-Token": guestToken,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    headers,
     signal: AbortSignal.timeout(10000),
   });
 
@@ -226,6 +262,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
+      authMode: getAuthMode().mode,
       username,
       userId,
       profile: {
