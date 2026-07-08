@@ -32,6 +32,9 @@ export default function robots(): MetadataRoute.Robots {
           "/my-inspirations",
           WILDCARD_PREFIX + "/profile",
           WILDCARD_PREFIX + "/my-inspirations",
+          // Internal X-content-agent scaffold — not for public access.
+          "/x-content-agent",
+          WILDCARD_PREFIX + "/x-content-agent",
         ],
       },
     ],
